@@ -8,9 +8,14 @@ __pycache__/
 !src/**/*.ts
 !src/**/*.tsx
 !api/*.ts
+!server/**/*.ts
 !vite.config.ts
 
 # Documentation & logs
 *.log
-.env.local
 .git
+
+# Secrets — never upload env files
+.env
+.env.*
+!.env.example

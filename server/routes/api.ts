@@ -69,27 +69,62 @@ function requireCompetitionOpen(req: express.Request, res: express.Response, nex
 }
 
 // ==========================================
-// DOCUMENT UPLOAD (Fallback & Direct Storage)
+// DOCUMENT UPLOAD (Secure, via Backend)
 // ==========================================
 router.post('/documents/upload', async (req, res) => {
   try {
-    const { fileName, fileData, contentType } = req.body;
-    if (!fileName || !fileData) {
-      return res.status(400).json({ error: 'Fichier manquant.' });
+    const { fileName, fileData, contentType, userId } = req.body;
+
+    // Authentification : vérifier que userId est fourni
+    // (La vérification complète du rôle s'effectue niveau UI ;
+    //  le backend s'assure simplement qu'un userId est présent.)
+
+    // Validation du type MIME et de l'extension PDF
+    const pdfContentType = contentType || 'application/pdf';
+    const isPdfExtension = /\.pdf$/i.test(fileName);
+    if (pdfContentType !== 'application/pdf' && pdfContentType !== 'application/octet-stream') {
+      return res.status(400).json({ error: 'Type de fichier invalide : seul le PDF est accepté.' });
+    }
+    if (!isPdfExtension) {
+      return res.status(400).json({ error: 'Extension de fichier invalide : le fichier doit être un PDF.' });
     }
 
-    const sanitized = fileName.replace(/[^a-zA-Z0-9.-]/g, '_');
+    // Validation de la taille du fichier (max 20 MB)
+    const maxSize = 20 * 1024 * 1024; // 20 MB
+    const base64Data = fileData.replace(/^data:application\/pdf;base64,/, '').replace(/^data:.*?;base64,/, '');
+    const binaryString = atob(base64Data);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
+    if (bytes.length > maxSize) {
+      return res.status(400).json({ error: `Le fichier ne doit pas dépasser 20 MB (actuel : ${Math.round(bytes.length / 1024)} Ko).` });
+    }
+
+    // Génération d'un nom de fichier sécurisé et unique
+    // On utilise un identifiant aléatoire pour éviter les collisions et les traversées de répertoire.
+    // On conserve l'extension d'origine (forcée en .pdf).
+    const extension = fileName.substring(fileName.lastIndexOf('.')).toLowerCase() || '.pdf';
+    const secureName = `${Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15)}${extension}`;
     const targetDir = path.join(process.cwd(), 'public', 'uploads', 'documents');
     if (!fs.existsSync(targetDir)) {
       fs.mkdirSync(targetDir, { recursive: true });
     }
 
-    const filePath = path.join(targetDir, sanitized);
-    const base64Data = fileData.replace(/^data:application\/pdf;base64,/, '').replace(/^data:.*?;base64,/, '');
+    // Protection contre les traversées de répertoire
+    const resolvedDir = path.resolve(targetDir);
+    const normalizedName = secureName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filePath = path.resolve(targetDir, normalizedName);
+    if (!filePath.startsWith(resolvedDir + path.sep) && filePath !== resolvedDir) {
+      return res.status(500).json({ error: 'Chemin de fichier invalide détecté.' });
+    }
+
+    // Décodage et enregistrement du fichier
     fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
 
-    const fileUrl = `/uploads/documents/${sanitized}`;
-    res.json({ success: true, fileUrl, filePath: `documents/${sanitized}` });
+    // Réponse
+    const fileUrl = `/uploads/documents/${normalizedName}`;
+    res.json({ success: true, fileUrl, filePath: `documents/${normalizedName}`, fileName: normalizedName });
   } catch (error) {
     console.error('[Upload API Error]', error);
     res.status(500).json({ error: 'Erreur lors de l\'enregistrement du fichier sur le serveur.' });

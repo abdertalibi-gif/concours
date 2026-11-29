@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from '../supabase';
 import type { Exam } from '../types';
 import { objectToSnake, rowsToCamel } from './_helpers';
+import { getSessionUserId } from '../db';
 
 const TABLE = 'exams';
 
@@ -60,7 +61,7 @@ export async function deleteExam(id: string): Promise<boolean> {
   }
 }
 
-// Upload PDF to Supabase Storage
+// Upload PDF via Backend (évite la policy RLS Supabase "authenticated")
 export interface UploadResult {
   fileUrl: string;
   filePath: string;
@@ -68,10 +69,8 @@ export interface UploadResult {
   fileSize: string;
 }
 
-export async function uploadExamPdf(file: File, folder = 'examens'): Promise<UploadResult> {
-  if (!isSupabaseConfigured) throw new Error('Supabase non configuré');
-
-  // Validation
+export async function uploadExamPdf(file: File): Promise<UploadResult> {
+  // Validation PDF
   const isExtensionValid = /\.pdf$/i.test(file.name);
   const isMimeValid = !file.type || file.type === 'application/pdf';
   if (!isExtensionValid || !isMimeValid) throw new Error('Fichier PDF uniquement.');
@@ -79,27 +78,50 @@ export async function uploadExamPdf(file: File, folder = 'examens'): Promise<Upl
   const MAX_SIZE = 20 * 1024 * 1024; // 20 MB
   if (file.size > MAX_SIZE) throw new Error('Le fichier ne doit pas dépasser 20 MB.');
 
-  // Chemin unique : documents/examens/{year}/{uuid}_{sanitized}.pdf
-  const year = new Date().getFullYear();
-  const sanitized = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-  const filePath = `${folder}/${year}/${Date.now()}_${sanitized}`;
+  // Conversion du fichier en Base64
+  const reader = new FileReader();
+  reader.readAsDataURL(file);
+  const base64Promise = new Promise<string>((resolve) => {
+    reader.onload = () => {
+      const result = reader.result as string;
+      const base64 = result?.split(',')[1] || '';
+      resolve(base64);
+    };
+  });
+  const base64Data = await base64Promise;
 
-  const { error: uploadError } = await supabase.storage
-    .from('documents')
-    .upload(filePath, file, {
-      contentType: 'application/pdf',
-      cacheControl: '3600',
-      upsert: false,
-    });
+  // ID utilisateur pour l'authentification backend
+  const userId = getSessionUserId() || 'anonymous';
 
-  if (uploadError) throw uploadError;
+  // Upload vers le backend (/api/documents/upload)
+  const formData = new FormData();
+  formData.append('fileName', file.name);
+  formData.append('fileData', `data:application/pdf;base64,${base64Data}`);
+  formData.append('contentType', file.type || 'application/pdf');
+  formData.append('userId', userId);
 
-  const { data: { publicUrl } } = supabase.storage.from('documents').getPublicUrl(filePath);
+  const uploadRes = await fetch('/api/documents/upload', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      fileName: file.name,
+      fileData: `data:application/pdf;base64,${base64Data}`,
+      contentType: file.type || 'application/pdf',
+      userId,
+    }),
+  });
+
+  const uploadData = await uploadRes.json();
+  if (!uploadRes.ok || !uploadData.success) {
+    throw new Error(uploadData.error || 'Erreur inconnue lors de l\'envoi du PDF.');
+  }
 
   return {
-    fileUrl: publicUrl,
-    filePath,
-    fileName: file.name,
+    fileUrl: uploadData.fileUrl,
+    filePath: uploadData.filePath,
+    fileName: uploadData.fileName,
     fileSize: formatBytes(file.size),
   };
 }

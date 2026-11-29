@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { adminCreate, adminDelete, adminUpdate, loadDB, pushNotification } from '../../lib/db';
-import { supabase, isSupabaseConfigured } from '../../lib/supabase';
+import { isSupabaseConfigured } from '../../lib/supabase';
 import type { Chapter, Course, DocItem, Exam, Lesson } from '../../lib/types';
 import { FileText, Eye, X } from 'lucide-react';
 import { LEVELS, SUBJECTS, slugify, uid } from '../../lib/utils';
@@ -12,6 +12,7 @@ import { Button, Field, Input, Modal, Select, Textarea } from '../../components/
 import { AutoOrganismeField } from '../../components/AutoOrganismeField';
 import { AdminHeader, AdminTableShell, AddButton, ConfirmDelete, PublishPill, RowActions, Td, Th, VerifyPill } from './shared';
 import { uploadExamPdf } from '../../lib/services/examService';
+import { getSessionUserId } from '../../lib/db';
 
 // ==================== EXAMENS ====================
 export function AdminExamens() {
@@ -133,7 +134,7 @@ function ExamForm({ initial, onClose }: { initial: Exam | null; onClose: () => v
       }
       if (correctionFile) {
         if (!isSupabaseConfigured) { setError("Supabase n'est pas configuré côté frontend."); return; }
-        const result = await uploadExamPdf(correctionFile, 'examens/corrections');
+        const result = await uploadExamPdf(correctionFile);
         finalCorrectionUrl = result.fileUrl;
         set('correctionPdfUrl', finalCorrectionUrl);
       }
@@ -485,26 +486,39 @@ function DocForm({ initial, onClose }: { initial: DocItem | null; onClose: () =>
           return;
         }
 
-        // Chemin unique dans le bucket "documents" : ex. documents/1790078861845_GINF-5.pdf
-        const sanitized = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-        const filePath = `${Date.now()}_${sanitized}`;
+        // Conversion du fichier en Base64
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        const base64Promise = new Promise<string>((resolve) => {
+          reader.onload = () => {
+            const result = reader.result as string;
+            const base64 = result?.split(',')[1] || '';
+            resolve(base64);
+          };
+        });
+        const base64Data = await base64Promise;
 
-        // Upload vers Supabase Storage (bucket public "documents", PDF uniquement)
-        const { error: uploadError } = await supabase.storage
-          .from('documents')
-          .upload(filePath, file, {
-            contentType: 'application/pdf',
-            cacheControl: '3600',
-            upsert: false,
-          });
+        // Upload vers le backend (/api/documents/upload) - en JSON
+        const uploadRes = await fetch('/api/documents/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fileName: file.name,
+            fileData: `data:application/pdf;base64,${base64Data}`,
+            contentType: file.type || 'application/pdf',
+            userId: getSessionUserId() || 'anonymous',
+          }),
+        });
 
-        if (uploadError) {
-          throw uploadError;
+        const uploadData = await uploadRes.json();
+        if (!uploadRes.ok || !uploadData.success) {
+          throw new Error(uploadData.error || 'Erreur inconnue lors de l\'envoi du document.');
         }
 
-        const { data: { publicUrl } } = supabase.storage.from('documents').getPublicUrl(filePath);
-        finalFileUrl = publicUrl;
-        finalFilePath = filePath;
+        finalFileUrl = uploadData.fileUrl;
+        finalFilePath = uploadData.filePath;
       }
   
       const now = new Date().toISOString();
