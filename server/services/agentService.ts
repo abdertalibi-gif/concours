@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import { v4 as uuidv4 } from 'uuid';
 
 const DATA_DIR = path.join(process.cwd(), 'server', 'data');
 const SOURCES_FILE = path.join(DATA_DIR, 'agent_sources.json');

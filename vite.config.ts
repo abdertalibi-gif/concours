@@ -8,10 +8,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export default defineConfig({
+  envPrefix: ["VITE_", "NEXT_PUBLIC_"],
   plugins: [react(), tailwindcss()],
   server: {
     host: "0.0.0.0",
     port: 3000,
+    allowedHosts: true,
   },
   preview: {
     host: "0.0.0.0",

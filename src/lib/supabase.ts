@@ -6,8 +6,8 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const env: Record<string, string | undefined> =
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
-const rawUrl = env.VITE_SUPABASE_URL;
-const rawKey = env.VITE_SUPABASE_ANON_KEY;
+const rawUrl = env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL;
+const rawKey = env.VITE_SUPABASE_ANON_KEY || env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
 // Ensure URL is always a valid HTTP/HTTPS url
 function resolveSupabaseUrl(): string {

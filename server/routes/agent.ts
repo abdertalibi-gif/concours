@@ -306,4 +306,25 @@ async function extractWithGemini(aiInstance: any, pageText: string, linksText: s
     return JSON.parse(jsonStr);
 }
 
+// POST /ask - Server-side Gemini prompt endpoint
+router.post('/ask', async (req, res) => {
+    try {
+        const { prompt } = req.body || {};
+        if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+            return res.status(400).json({ error: 'Prompt requis.' });
+        }
+        if (!ai) {
+            return res.status(503).json({ error: 'Clé API Gemini non configurée (GEMINI_API_KEY).' });
+        }
+        const response = await ai.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: prompt,
+        });
+        res.json({ text: response.text ?? '' });
+    } catch (e: any) {
+        console.error('[Agent Ask Error]', e);
+        res.status(500).json({ error: e?.message || 'Erreur lors de la connexion à Google Gemini.' });
+    }
+});
+
 export default router;

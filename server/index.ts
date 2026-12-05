@@ -13,12 +13,34 @@ import { updateAllMastersStatus } from './services/mastersService.js';
 
 dotenv.config();
 
-// Guard DATABASE_URL to prevent Prisma datasource validation errors (P1012)
-if (!process.env.DATABASE_URL || (!process.env.DATABASE_URL.startsWith('postgresql://') && !process.env.DATABASE_URL.startsWith('postgres://'))) {
-  console.warn('[Server] DATABASE_URL not configured. Server will use Prisma default connection.');
+const hasDatabaseUrl = Boolean(
+  process.env.DATABASE_URL &&
+  (process.env.DATABASE_URL.startsWith('postgresql://') || process.env.DATABASE_URL.startsWith('postgres://'))
+);
+
+let prisma: any;
+if (hasDatabaseUrl) {
+  try {
+    prisma = new PrismaClient();
+  } catch {
+    prisma = null;
+  }
+}
+if (!prisma) {
+  console.warn('[Server] DATABASE_URL not configured or database unavailable — using mock Prisma client.');
+  const noOp = {
+    findMany: async () => [],
+    findFirst: async () => null,
+    findUnique: async () => null,
+    create: async (d: any) => d?.data ?? {},
+    update: async (d: any) => d?.data ?? {},
+    delete: async () => ({}),
+    count: async () => 0,
+  };
+  prisma = new Proxy({}, { get: () => noOp });
 }
 
-export const prisma = new PrismaClient();
+export { prisma };
 
 async function startServer() {
   const app = express();
